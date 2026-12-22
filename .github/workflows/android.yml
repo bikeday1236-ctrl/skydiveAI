@@ -5,181 +5,100 @@ on:
   workflow_dispatch:
   push:
 
-permissions:
-  contents: read
-
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle 8.9
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Extract source ZIP
-        shell: bash
+      - name: Extract ZIP
         run: |
-          set -euo pipefail
-
-          ZIP="$(find . -maxdepth 2 -type f -iname '*.zip' | head -n 1)"
-
-          if [ -z "$ZIP" ]; then
-            echo "ERROR: Source ZIP not found"
-            exit 1
-          fi
-
-          echo "Archive: $ZIP"
-          mkdir -p extracted
+          mkdir extracted
+          ZIP=$(find . -maxdepth 2 -type f -iname '*.zip' | head -n 1)
+          test -n "$ZIP"
           unzip -q "$ZIP" -d extracted
 
-      - name: Fix Android project configuration
-        shell: bash
+      - name: Fix source
         run: |
-          set -euo pipefail
-
           python3 - <<'PY'
           from pathlib import Path
           import re
 
           root = Path("extracted")
-
-          settings = (
-              list(root.rglob("settings.gradle.kts")) +
-              list(root.rglob("settings.gradle"))
-          )
-
-          if not settings:
-              raise SystemExit("ERROR: Gradle settings file not found")
+          settings = list(root.rglob("settings.gradle.kts")) + list(root.rglob("settings.gradle"))
+          assert settings, "Gradle project not found"
 
           project = settings[0].parent
           app = project / "app"
-          gradle_file = app / "build.gradle.kts"
 
-          if not gradle_file.exists():
-              raise SystemExit("ERROR: app/build.gradle.kts not found")
+          gradle = app / "build.gradle.kts"
+          s = gradle.read_text()
 
-          # IMPORTANT: Patch only the Android app module,
-          # never the root build.gradle.kts.
-          content = gradle_file.read_text()
-
-          options = """
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-          """
-
-          if not re.search(r'\bcompileOptions\s*\{', content):
-              match = re.search(r'(?m)^android\s*\{', content)
-
-              if not match:
-                  raise SystemExit("ERROR: android block not found in app module")
-
-              content = (
-                  content[:match.end()] +
-                  "\n" + options +
-                  content[match.end():]
+          if "compileOptions" not in s:
+              s = re.sub(
+                  r'android\s*\{',
+                  'android {\n    compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_17\n        targetCompatibility = JavaVersion.VERSION_17\n    }',
+                  s,
+                  count=1
               )
-          else:
-              pattern = re.compile(r'(?s)(compileOptions\s*\{)(.*?)(\})')
+          gradle.write_text(s)
 
-              def fix_options(match):
-                  body = match.group(2)
-                  body = re.sub(
-                      r'sourceCompatibility\s*=.*',
-                      'sourceCompatibility = JavaVersion.VERSION_17',
-                      body
-                  )
-                  body = re.sub(
-                      r'targetCompatibility\s*=.*',
-                      'targetCompatibility = JavaVersion.VERSION_17',
-                      body
-                  )
-                  if 'sourceCompatibility' not in body:
-                      body += '\n        sourceCompatibility = JavaVersion.VERSION_17'
-                  if 'targetCompatibility' not in body:
-                      body += '\n        targetCompatibility = JavaVersion.VERSION_17'
-                  return match.group(1) + body + match.group(3)
-
-              content = pattern.sub(fix_options, content, count=1)
-
-          gradle_file.write_text(content)
-
-          # Fix Accessibility XML description.
           xml = app / "src/main/res/xml/accessibility_service.xml"
-
           if xml.exists():
-              text = xml.read_text()
-              text, count = re.subn(
-                  r'android:description\s*=\s*"[^"]*"',
+              s = re.sub(
+                  r'android:description="[^"]*"',
                   'android:description="@string/accessibility_description"',
-                  text
+                  xml.read_text()
               )
-
-              if count == 0:
-                  raise SystemExit("ERROR: Could not fix accessibility description")
-
-              xml.write_text(text)
+              xml.write_text(s)
 
               values = app / "src/main/res/values"
               values.mkdir(parents=True, exist_ok=True)
               strings = values / "strings.xml"
 
               if strings.exists():
-                  data = strings.read_text()
-                  if 'name="accessibility_description"' not in data:
-                      data = data.replace(
+                  s = strings.read_text()
+                  if 'name="accessibility_description"' not in s:
+                      s = s.replace(
                           "</resources>",
                           '<string name="accessibility_description">SkyDive AI interaction</string>\n</resources>'
                       )
-                      strings.write_text(data)
+                      strings.write_text(s)
               else:
                   strings.write_text(
-                      '<?xml version="1.0" encoding="utf-8"?>\n'
-                      '<resources>\n'
-                      '    <string name="accessibility_description">SkyDive AI interaction</string>\n'
-                      '</resources>\n'
+                      '<resources><string name="accessibility_description">SkyDive AI interaction</string></resources>'
                   )
 
-          print("Project:", project)
-          print("Android module:", gradle_file)
-          print("Java target: 17")
-          print("Accessibility resources checked")
+          # Fix invalid singleLine property in Kotlin source.
+          for f in app.rglob("*.kt"):
+              s = f.read_text()
+              s = re.sub(r'\.singleLine\s*=', '.setSingleLine(', s)
+              # Undo unsafe transformation if it would leave an incomplete call.
+              if '.setSingleLine(' in s:
+                  s = re.sub(
+                      r'\.setSingleLine\((true|false)\s*;',
+                      r'.setSingleLine(\1);',
+                      s
+                  )
+              f.write_text(s)
+
+          print("Source fixes applied")
           PY
 
-      - name: Find project directory
-        shell: bash
+      - name: Build APK
         run: |
-          set -euo pipefail
-
-          PROJECT="$(dirname "$(find extracted -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)")"
-
-          test -f "$PROJECT/app/build.gradle.kts"
-
-          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
-          echo "Building: $PROJECT"
-
-      - name: Build Debug APK
-        run: |
+          PROJECT=$(dirname "$(find extracted \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)")
           gradle -p "$PROJECT" :app:assembleDebug
-
-      - name: Verify APK
-        run: |
-          APK="$PROJECT/app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK"
-          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -187,4 +106,3 @@ jobs:
           name: SkyDiveAI-APK
           path: extracted/**/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 7
