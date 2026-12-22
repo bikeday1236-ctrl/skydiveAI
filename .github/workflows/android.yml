@@ -1,0 +1,40 @@
+
+name: Build SkyDive AI APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'SkyDiveAI_v0.1_source.zip'
+      - '.github/workflows/android.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Extract project
+        run: unzip -q SkyDiveAI_v0.1_source.zip
+
+      - name: Build APK
+        run: gradle -p skydive_ai_v1 assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyDiveAI-APK
+          path: skydive_ai_v1/app/build/outputs/apk/debug/app-debug.apk
