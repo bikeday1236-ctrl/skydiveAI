@@ -1,0 +1,22 @@
+name: Show code
+
+on:
+  workflow_dispatch:
+
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show files
+        run: |
+          mkdir -p extracted
+          ZIP=$(find . -iname '*.zip' | head -n 1)
+          unzip -q "$ZIP" -d extracted
+          MASK='s/(AIza|AQ\.)[0-9A-Za-z_.-]{20,}/***KEY***/g'
+          echo "===== android.yml ====="
+          sed -E "$MASK" .github/workflows/android.yml
+          echo "===== MainActivity.kt ====="
+          FILE=$(find extracted -name MainActivity.kt | head -n 1)
+          sed -E "$MASK" "$FILE" | cat -n
