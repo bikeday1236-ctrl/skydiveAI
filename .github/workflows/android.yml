@@ -74,6 +74,15 @@ jobs:
                   "val frame=ScreenFrameStore.latest.get()",
                   "val frame=ScreenFrameStore.latest.get()?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)")
 
+          # Gemini: longer timeouts and faster thinking
+          gemini = code / "GeminiClient.kt"
+          replace(gemini,
+                  "callTimeout(35, TimeUnit.SECONDS)",
+                  "callTimeout(100, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS)")
+          replace(gemini,
+                  "put(\"maxOutputTokens\", 500)",
+                  "put(\"maxOutputTokens\", 2048).put(\"thinkingConfig\", JSONObject().put(\"thinkingLevel\", \"low\"))")
+
           print("All fixes applied")
           PY
           python3 fix.py
